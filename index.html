@@ -23,6 +23,17 @@
             --shadow-md: 0 4px 6px -1px rgba(0, 0, 0, 0.1), 0 2px 4px -2px rgba(0, 0, 0, 0.05);
         }
 
+        .tagbar{background:var(--bg-card);border:1px solid var(--border-color);border-radius:8px;padding:12px 14px;margin-bottom:16px;box-shadow:var(--shadow-sm)}
+        .tagbar-head{display:flex;flex-wrap:wrap;gap:10px;align-items:center;font-size:.85rem;color:var(--text-main)}
+        .tagbar-head .match{color:var(--text-muted);margin-right:auto}
+        .tagbar button{border:1px solid var(--border-color);background:var(--bg-sidebar);color:var(--text-main);border-radius:6px;padding:4px 10px;font-size:.78rem;cursor:pointer}
+        .tag-cloud{display:flex;flex-wrap:wrap;gap:6px;margin-top:10px;max-height:130px;overflow-y:auto}
+        .tag-btn{border-radius:20px!important;color:var(--text-muted)!important}
+        .tag-btn.selected{background:var(--primary-light)!important;border-color:var(--primary)!important;color:#fff!important;font-weight:600}
+        .tag-arrow{transition:transform .2s;line-height:1;padding:3px 8px!important}
+        .tag-arrow.open{transform:rotate(180deg)}
+        .tag-count{font-size:.68rem;opacity:.75;margin-left:3px}
+
         * {
             box-sizing: border-box;
             margin: 0;
@@ -773,6 +784,31 @@
                 gap: 6px;
             }
         }
+
+/* Upload from computer frame */
+        .upload-computer-box {
+            margin-top: 10px;
+            padding: 8px 10px;
+            background: #ffffff;
+            border: 1px dashed var(--primary-light);
+            border-radius: 6px;
+            text-align: center;
+            transition: background 0.15s;
+        }
+        .upload-computer-box:hover {
+            background: #f8fafc;
+        }
+        .upload-computer-link {
+            font-size: 0.76rem;
+            font-weight: 600;
+            color: var(--primary);
+            text-decoration: none;
+            display: inline-flex;
+            align-items: center;
+            gap: 5px;
+            cursor: pointer;
+        }
+
     </style>
 </head>
 <body>
@@ -792,14 +828,21 @@
                 <span class="bib-status-pill" id="activeBibName" title="None">None (Upload .bib)</span>
             </div>
             <div style="font-size:0.74rem; color:#334155;" id="activeBibSummary">0 entries • Upload a .bib file to begin</div>
-            <div class="bib-actions">
+<div class="bib-actions">
                 <button class="btn-upload" id="browseFolderBtn" style="border:none; cursor:pointer;" title="Browse the .bib files in this dashboard's folder / GitHub repository">📂 Browse folder (.bib)</button>
                 <input type="file" id="bibFileInput" accept=".bib,.txt" style="display:none;">
                 <button class="btn-reset-bib" id="resetBibBtn" title="Clear dataset">Clear</button>
                 <button class="btn-upload" id="folderBtn" style="display:none; border:none; cursor:pointer;" title="Grant access to this dashboard's folder so the .bib file is loaded automatically">📁 Connect folder</button>
             </div>
+            
+            <!-- Framed Upload from Computer Option -->
+            <div class="upload-computer-box">
+                <a class="upload-computer-link" onclick="document.getElementById('bibFileInput').click(); return false;">
+                    💻 Upload from computer…
+                </a>
+            </div>
+
             <div id="bibPicker" style="display:none; margin-top:8px; background:#fff; border:1px solid #bfdbfe; border-radius:6px; padding:6px; font-size:0.74rem;"></div>
-        </div>
 
 
         <!-- Navigation Menu -->
@@ -878,6 +921,22 @@
                 </div>
             </div>
             <div class="paper-badge" id="datasetBadge">Dataset: None (Upload .bib)</div>
+        </div>
+
+        <!-- Mendeley tag filter (drives the entire analysis) -->
+        <div class="tagbar" id="tagBar">
+            <div class="tagbar-head" id="tagToggle" role="button" tabindex="0" aria-expanded="false" aria-controls="tagBody" style="cursor:pointer" onclick="toggleTagBar()" onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();toggleTagBar();}">
+                <b>🏷 Mendeley tag filter</b>
+                <button type="button" class="tag-arrow" id="tagArrow" title="Show / hide tag filter" aria-label="Show or hide tag filter" onclick="event.stopPropagation();toggleTagBar()">▼</button>
+            </div>
+            <div id="tagBody" style="display:none">
+                <div class="tagbar-head" style="margin-top:10px">
+                    <span class="match" id="tagMatch">Select tags to analyze a sub-collection (default: all papers)</span>
+                    <button id="tagLogicBtn" onclick="toggleTagLogic()" title="Match ANY selected tag, or ALL of them">Logic: Match ANY (OR)</button>
+                    <button onclick="clearTagFilters()">Clear</button>
+                </div>
+                <div id="tagCloud" class="tag-cloud"><span style="font-size:.78rem;color:var(--text-muted)">Load a .bib file to see your Mendeley tags.</span></div>
+            </div>
         </div>
 
         <!-- KPI Summary Grid -->
@@ -2833,14 +2892,11 @@
             document.getElementById('datasetBadge').textContent = `Dataset: ${currentBibFilename}`;
         }
 
-        function runFullPipeline(bibRawText, filename) {
-            currentBibFilename = filename;
-            parsedDocs = parseBibTeX(bibRawText);
-            if (parsedDocs.length === 0) {
-                showToast('Warning: No valid @entries found in file.');
-                return;
-            }
-            analyzeCorpus(parsedDocs);
+        /* ===================== MENDELEY TAG FILTER ===================== */
+        let allDocs = [], selTags = new Set(), tagLogic = 'OR';
+        const docTags = d => d.tags.length ? d.tags : ['Untagged'];
+
+        function renderAllViews() {
             updateKPIs();
             renderOverviewWordCloud();
             renderMainWordCloud();
@@ -2852,26 +2908,80 @@
             renderTopicScatterMap();
             renderTopicDistributionAndEvolution();
             renderAllTables();
-            showToast(`Analyzed ${parsedDocs.length} BibTeX documents from ${filename}`);
+        }
+
+        function renderTagCloud() {
+            const box = document.getElementById('tagCloud'), counts = {};
+            allDocs.forEach(d => docTags(d).forEach(t => counts[t] = (counts[t] || 0) + 1));
+            const tags = Object.keys(counts).sort((a, b) => (a === 'Untagged') - (b === 'Untagged') || counts[b] - counts[a] || a.localeCompare(b));
+            box.innerHTML = '';
+            if (!tags.length) { box.innerHTML = '<span style="font-size:.78rem;color:var(--text-muted)">Load a .bib file to see your Mendeley tags.</span>'; }
+            tags.forEach(t => {
+                const b = document.createElement('button');
+                b.className = 'tag-btn' + (selTags.has(t) ? ' selected' : '');
+                b.innerHTML = '';
+                b.appendChild(document.createTextNode(t));
+                const c = document.createElement('span'); c.className = 'tag-count'; c.textContent = counts[t]; b.appendChild(c);
+                b.onclick = () => { selTags.has(t) ? selTags.delete(t) : selTags.add(t); applyTagFilter(); };
+                box.appendChild(b);
+            });
+            document.getElementById('tagLogicBtn').textContent = 'Logic: ' + (tagLogic === 'OR' ? 'Match ANY (OR)' : 'Match ALL (AND)');
+        }
+
+        function toggleTagBar() {
+            const body = document.getElementById('tagBody'), open = body.style.display === 'none';
+            body.style.display = open ? 'block' : 'none';
+            document.getElementById('tagArrow').classList.toggle('open', open);
+            document.getElementById('tagToggle').setAttribute('aria-expanded', open);
+        }
+
+        function toggleTagLogic() { tagLogic = tagLogic === 'OR' ? 'AND' : 'OR'; applyTagFilter(); }
+        function clearTagFilters() { selTags.clear(); applyTagFilter(); }
+
+        // Re-runs the ENTIRE analysis (word clouds, bibliometrics, topics, tables, KPIs) on the tag-selected subset
+        function applyTagFilter() {
+            const t = [...selTags];
+            parsedDocs = !t.length ? allDocs : allDocs.filter(d => {
+                const dt = docTags(d);
+                return tagLogic === 'OR' ? t.some(x => dt.includes(x)) : t.every(x => dt.includes(x));
+            });
+            if (parsedDocs.length) analyzeCorpus(parsedDocs);
+            else { topicClusters = TOPIC_DEFINITIONS.map(td => ({ ...td, docs: [], count: 0, share: '0.0', topTerms: [] })); corpusTermStats = []; }
+            renderAllViews();
+            renderTagCloud();
+            const label = t.length ? t.join(tagLogic === 'OR' ? ' OR ' : ' AND ') : '';
+            document.getElementById('tagMatch').textContent = allDocs.length
+                ? (t.length ? `${parsedDocs.length} of ${allDocs.length} papers match: ${label}` : `All ${allDocs.length} papers analyzed (no tag filter)`)
+                : 'Select tags to analyze a sub-collection (default: all papers)';
+            if (allDocs.length && t.length) {
+                document.getElementById('activeBibSummary').textContent = `${parsedDocs.length} of ${allDocs.length} entries • tags: ${label}`;
+                document.getElementById('kpiTotalDocsSub').textContent += ` • filtered by tags`;
+            }
+        }
+
+        function runFullPipeline(bibRawText, filename) {
+            const docs = parseBibTeX(bibRawText);
+            if (docs.length === 0) {
+                showToast('Warning: No valid @entries found in file.');
+                return;
+            }
+            currentBibFilename = filename;
+            allDocs = docs;
+            selTags.clear();
+            applyTagFilter();
+            showToast(`Analyzed ${allDocs.length} BibTeX documents from ${filename}`);
         }
 
         function resetToEmptyState() {
             currentBibFilename = 'None';
+            allDocs = [];
+            selTags.clear();
             parsedDocs = [];
             topicClusters = TOPIC_DEFINITIONS.map(td => ({ ...td, docs: [], count: 0, share: '0.0', topTerms: [] }));
             corpusTermStats = [];
-            
-            updateKPIs();
-            renderOverviewWordCloud();
-            renderMainWordCloud();
-            renderTopicWordCloudsGrid();
-            renderPublicationsPerYear();
-            renderPublicationsPerDocType();
-            renderTopVenues();
-            renderTopAuthorsAndTags();
-            renderTopicScatterMap();
-            renderTopicDistributionAndEvolution();
-            renderAllTables();
+            renderAllViews();
+            renderTagCloud();
+            document.getElementById('tagMatch').textContent = 'Select tags to analyze a sub-collection (default: all papers)';
             showToast('Dataset cleared. Dashboard reset to empty state.');
         }
 
@@ -3372,12 +3482,12 @@
                 a.style.cssText = 'color:#1d4ed8; font-weight:600; text-decoration:none;';
                 extra.appendChild(a);
             }
-            const up = document.createElement('a');
+     const up = document.createElement('a');
             up.href = '#'; up.textContent = 'Upload from computer…';
             up.style.cssText = 'color:#64748b; text-decoration:none;';
             up.onclick = ev => { ev.preventDefault(); document.getElementById('bibFileInput').click(); };
             extra.appendChild(up);
-            box.appendChild(extra);
+    box.appendChild(extra);
         }
 
         async function browseFolder() {
